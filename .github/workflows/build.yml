@@ -1,0 +1,58 @@
+name: Build APK
+
+on:
+  push:
+    branches: [ main, master ]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - name: Unpack project
+        run: |
+          if [ -f Yavar.zip ]; then
+            unzip -q Yavar.zip -d work
+            echo "PROJECT=work/Yavar" >> "$GITHUB_ENV"
+          else
+            echo "PROJECT=." >> "$GITHUB_ENV"
+          fi
+
+      - name: Fix resource file names
+        run: |
+          find "$PROJECT/app/src/main/res" -type f | while read -r f; do
+            d=$(dirname "$f"); b=$(basename "$f")
+            n=$(echo "$b" | tr 'A-Z' 'a-z' | tr '-' '_')
+            if [ "$b" != "$n" ]; then mv "$f" "$d/$n"; echo "renamed $b -> $n"; fi
+          done
+
+      - name: Download sherpa-onnx aar
+        run: |
+          mkdir -p "$PROJECT/app/libs"
+          if ls "$PROJECT"/app/libs/*.aar >/dev/null 2>&1; then echo "aar already present"; exit 0; fi
+          for v in 2.0.3 2.0.2 2.0.1 1.13.7; do
+            url="https://github.com/k2-fsa/sherpa-onnx/releases/download/v${v}/sherpa-onnx-${v}.aar"
+            if curl -fL --retry 3 -o "$PROJECT/app/libs/sherpa-onnx-${v}.aar" "$url"; then
+              echo "downloaded $v"; ls -l "$PROJECT/app/libs"; exit 0
+            fi
+            rm -f "$PROJECT/app/libs/sherpa-onnx-${v}.aar"
+          done
+          echo "could not download sherpa-onnx aar"; exit 1
+
+      - uses: gradle/actions/setup-gradle@v4
+
+      - name: Build debug APK
+        working-directory: ${{ env.PROJECT }}
+        run: chmod +x gradlew && ./gradlew assembleDebug --no-daemon
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: yavar-apk
+          path: ${{ env.PROJECT }}/app/build/outputs/apk/debug/*.apk
